@@ -8,13 +8,19 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # 双人并发改写时让后写者排队等锁，而不是立刻 SQLITE_BUSY
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
 @contextmanager
-def db():
+def db(immediate: bool = False):
+    """事务上下文。immediate=True 用 BEGIN IMMEDIATE 开场即取写锁，
+    避免先读后写的事务在锁升级时撞死锁（并发改写场景）。"""
     conn = connect()
     try:
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
     except Exception:
@@ -53,6 +59,16 @@ def init_schema(conn: sqlite3.Connection) -> None:
           FOREIGN KEY(board_id) REFERENCES boards(id),
           FOREIGN KEY(firmware_id) REFERENCES firmwares(id),
           UNIQUE(board_id, slot_key)
+        );
+        CREATE TABLE IF NOT EXISTS slot_projection (
+          board_id INTEGER NOT NULL,
+          slot_key TEXT NOT NULL,
+          role TEXT NOT NULL,
+          write_state TEXT NOT NULL,
+          boot_color TEXT NOT NULL,
+          stamp_version INTEGER NOT NULL,
+          stamped_at TEXT NOT NULL,
+          PRIMARY KEY (board_id, slot_key)
         );
         CREATE TABLE IF NOT EXISTS flash_orders (
           id INTEGER PRIMARY KEY,

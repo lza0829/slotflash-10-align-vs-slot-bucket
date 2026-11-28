@@ -2,6 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.db import db
+from app.services import projection
 from app.services.common import now_iso
 
 router = APIRouter(tags=["启动链"])
@@ -34,7 +35,7 @@ def list_boot():
 
 @router.post("/启动链/切槽")
 def switch_slot(body: BootBody):
-    with db() as conn:
+    with db(immediate=True) as conn:
         board = conn.execute("SELECT * FROM boards WHERE id=?", (body.board_id,)).fetchone()
         slot = conn.execute(
             "SELECT * FROM slots WHERE board_id=? AND slot_key=?",
@@ -60,6 +61,8 @@ def switch_slot(body: BootBody):
             "UPDATE boot_chain SET pending_slot=NULL, color=?, fail_streak=0, updated_at=? WHERE board_id=?",
             ("绿", ts, body.board_id),
         )
+        # 角色改写与闪槽投影物化同事务成败（启动链投影本身另开，不在此范围）
+        projection.materialize_slots(conn, body.board_id, cause="切槽")
         conn.execute(
             "INSERT INTO events(kind, ref, detail, at) VALUES (?,?,?,?)",
             ("切槽", f"board-{body.board_id}", f"切到 {body.target_slot}", ts),

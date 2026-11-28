@@ -2,6 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.db import db
+from app.services import projection
 from app.services.common import now_iso
 
 router = APIRouter(tags=["写闪单"])
@@ -31,7 +32,7 @@ def list_orders():
 
 @router.post("/写闪单")
 def create_order(body: FlashBody):
-    with db() as conn:
+    with db(immediate=True) as conn:
         board = conn.execute("SELECT * FROM boards WHERE id=?", (body.board_id,)).fetchone()
         fw = conn.execute("SELECT * FROM firmwares WHERE id=?", (body.firmware_id,)).fetchone()
         slot = conn.execute(
@@ -54,6 +55,8 @@ def create_order(body: FlashBody):
             "UPDATE slots SET write_state=?, firmware_id=? WHERE id=?",
             ("写闪中", body.firmware_id, slot["id"]),
         )
+        # 写态改写与闪槽投影物化同事务成败
+        projection.materialize_slots(conn, body.board_id, cause="写闪开单")
         conn.execute(
             "INSERT INTO events(kind, ref, detail, at) VALUES (?,?,?,?)",
             ("写闪", f"order-{oid}", f"开写闪 {board['name']}/{body.target_slot}", ts),
@@ -64,7 +67,7 @@ def create_order(body: FlashBody):
 
 @router.post("/写闪单/{oid}/收口")
 def close_order(oid: int):
-    with db() as conn:
+    with db(immediate=True) as conn:
         o = conn.execute("SELECT * FROM flash_orders WHERE id=?", (oid,)).fetchone()
         if not o:
             raise HTTPException(404, "写闪单不存在")
@@ -79,6 +82,8 @@ def close_order(oid: int):
             "UPDATE slots SET write_state=? WHERE board_id=? AND slot_key=?",
             ("完好", o["board_id"], o["target_slot"]),
         )
+        # 写态收口与闪槽投影物化同事务成败
+        projection.materialize_slots(conn, o["board_id"], cause="写闪收口")
         conn.execute(
             "INSERT INTO events(kind, ref, detail, at) VALUES (?,?,?,?)",
             ("写闪收口", f"order-{oid}", "底座收口为已完成", ts),

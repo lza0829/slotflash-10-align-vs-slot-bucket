@@ -12,6 +12,8 @@ export const api = {
   advanceVerify: (id) => j(`/api/固件/${id}/推进校验`, { method: "POST" }),
   boards: () => j("/api/板卡"),
   slots: () => j("/api/闪槽"),
+  slotsSideRead: () => j("/api/闪槽/旁读"),
+  changeRole: (body) => j("/api/闪槽/角色", { method: "POST", body: JSON.stringify(body) }),
   orders: () => j("/api/写闪单"),
   createOrder: (body) => j("/api/写闪单", { method: "POST", body: JSON.stringify(body) }),
   closeOrder: (id) => j(`/api/写闪单/${id}/收口`, { method: "POST" }),
@@ -22,6 +24,8 @@ export const api = {
   policy: () => j("/api/回退拨"),
   setPolicy: (body) => j("/api/回退拨", { method: "POST", body: JSON.stringify(body) }),
   align: () => j("/api/校验"),
+  materialize: (body = {}) =>
+    j("/api/校验/物化", { method: "POST", body: JSON.stringify(body) }),
   settings: () => j("/api/板规"),
   events: () => j("/api/事件"),
 };

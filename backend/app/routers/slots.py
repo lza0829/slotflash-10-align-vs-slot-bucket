@@ -1,8 +1,16 @@
 from __future__ import annotations
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 from app.db import db
+from app.services import projection
 
 router = APIRouter(tags=["闪槽"])
+
+
+class RoleBody(BaseModel):
+    board_id: int
+    slot_key: str = Field(pattern="^[AB]$")
+    role: str = Field(pattern="^(现运行|空闲)$")
 
 
 @router.get("/闪槽")
@@ -19,3 +27,26 @@ def list_slots():
             """
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+@router.get("/闪槽/旁读")
+def side_read_slots():
+    """写态旁读：绕过投影桶，直读真源 slots 的角色与写态，供三路互证。"""
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT board_id, slot_key, role, write_state FROM slots ORDER BY board_id, slot_key"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+@router.post("/闪槽/角色")
+def change_role(body: RoleBody):
+    """手改角色灯。角色改写与投影物化同事务成败，不留半截脏桶。"""
+    with db(immediate=True) as conn:
+        slot = conn.execute(
+            "SELECT id FROM slots WHERE board_id=? AND slot_key=?",
+            (body.board_id, body.slot_key),
+        ).fetchone()
+        if not slot:
+            raise HTTPException(400, "板卡或槽位不存在")
+        return projection.apply_role_change(conn, body.board_id, body.slot_key, body.role)

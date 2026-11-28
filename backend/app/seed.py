@@ -1,11 +1,16 @@
 from __future__ import annotations
 from app.db import connect, init_schema
+from app.services import projection
 from app.services.common import now_iso
 
 
 def seed_if_empty() -> None:
     conn = connect()
     init_schema(conn)
+    # 投影设置兜底：老库也补上戳 TTL 与全局版本计数
+    conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('projection_ttl_sec', '30')")
+    conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('projection_seq', '0')")
+    conn.commit()
     n = conn.execute("SELECT COUNT(*) AS c FROM boards").fetchone()["c"]
     if n:
         conn.close()
@@ -63,5 +68,7 @@ def seed_if_empty() -> None:
         "INSERT INTO events(kind, ref, detail, at) VALUES (?,?,?,?)",
         ("种子", "系统", "槽闪底座初始化", ts),
     )
+    # 初始物化一次闪槽投影，让投影桶从起步就跟页灯同账
+    projection.materialize_slots(conn, cause="种子初始化")
     conn.commit()
     conn.close()
